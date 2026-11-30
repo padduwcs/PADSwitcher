@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.21.1 — 2026-11-30
+
+### Fixed
+
+- `padkaggle use` reported "Kaggle tools are not ready" in terminals whose
+  console input encoding is UTF-8 (for example some VS Code terminals): Windows
+  PowerShell 5.1 prefixed the dependency probe with a BOM that the Python reader
+  could not parse. The reader now reads raw bytes and accepts an optional BOM, and
+  a malformed request is reported as `KAGGLE_REQUEST` instead of a network error.
+- With automatic Python detection, `padkaggle` now tries the Kaggle environment
+  created by Setup (`kaggle\venv`) before Python on PATH, matching the app.
+
 ## 1.21.0 — 2026-11-07
 
 ### Changed

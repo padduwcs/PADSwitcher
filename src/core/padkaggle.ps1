@@ -40,7 +40,8 @@ function global:padkaggle {
         return ,([IO.File]::ReadAllBytes($Path))
     }
     function Get-PADKaggleTools($Settings) {
-        $candidates = if ($Settings.pythonPath) { @($Settings.pythonPath) } else { @('python.exe','python3.exe') }
+        # Same order as the app: the managed venv from Setup first, then Python on PATH.
+        $candidates = if ($Settings.pythonPath) { @($Settings.pythonPath) } else { @((Join-Path $global:PADKaggleHome 'venv\Scripts\python.exe'),'python.exe','python3.exe') }
         foreach ($python in $candidates) {
             $process = New-Object Diagnostics.Process
             try {

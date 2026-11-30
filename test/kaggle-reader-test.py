@@ -1,6 +1,7 @@
 """Offline contract tests using real official SDK request/response types."""
 import datetime as dt
 import importlib.util
+import io
 import json
 import sys
 from pathlib import Path
@@ -149,6 +150,26 @@ class Contract(unittest.TestCase):
         self.assertEqual(result["notebooksError"], "KAGGLE_RATE_LIMIT")
         self.assertNotIn("hasMore", result)
         self.assertNotIn(TOKEN, json.dumps(result))
+
+    def run_main(self, data):
+        stdin, stdout = sys.stdin, sys.stdout
+        sys.stdin, sys.stdout = io.TextIOWrapper(io.BytesIO(data), encoding="cp1252"), io.StringIO()
+        try:
+            reader.main()
+            return json.loads(sys.stdout.getvalue())
+        finally:
+            sys.stdin, sys.stdout = stdin, stdout
+
+    def test_probe_accepts_utf8_bom_from_windows_powershell(self):
+        # Windows PowerShell 5.1 prefixes child stdin with a BOM when the console input encoding is UTF-8.
+        for data in (b'{"action":"probe"}', b'\xef\xbb\xbf{"action":"probe"}'):
+            result = self.run_main(data)
+            self.assertTrue(result["ok"])
+            self.assertIn("supported", result)
+
+    def test_malformed_request_is_not_reported_as_network_error(self):
+        for data in (b"", b"not json", b"[]", b"\xff\xfe{}"):
+            self.assertEqual(self.run_main(data), {"ok": False, "code": "KAGGLE_REQUEST"})
 
 
 if __name__ == "__main__":
