@@ -99,6 +99,16 @@ test('failed account/token selection leaves the current terminal credentials int
   const r=result(output);assert.equal(r.unchanged,true);assert.equal(r.safe,true);assert.equal(r.failed,2);
 });
 
+test('without a chosen Python, selection uses the managed venv from Setup before Python on PATH',{skip:process.platform!=='win32',timeout:30000},async t=>{
+  const f=await nativeFixture(t),venv=path.join(f.root,'venv','Scripts');await fs.mkdir(venv,{recursive:true});
+  for(const name of ['python.exe','kaggle.exe'])await fs.copyFile(path.join(f.tools,name),path.join(venv,name));
+  await fs.writeFile(path.join(f.root,'accounts.json'),JSON.stringify({version:1,accounts:f.accounts,settings:{pythonPath:'',autoRefresh:false}}));
+  const output=await windows.ps(String.raw`$ErrorActionPreference='Stop'; . $env:PAD_SHELL_TEST_HELPER
+    padkaggle use account-a | Out-Null
+    Write-Output ('PAD_RESULT:'+(@{first=($env:PATH -split ';')[0];username=$env:KAGGLE_USERNAME}|ConvertTo-Json -Compress))`,{env:f.env,timeout:20000});
+  const r=result(output);assert.equal(r.first.toLowerCase(),venv.toLowerCase());assert.equal(r.username,'account-a');
+});
+
 test('simultaneous native shells and the app terminal bootstrap use independent account selections',{skip:process.platform!=='win32',timeout:30000},async t=>{
   const f=await nativeFixture(t);
   const outputs=await Promise.all(['account-a','account-b'].map(async username=>{

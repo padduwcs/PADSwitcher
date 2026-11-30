@@ -141,11 +141,24 @@ def read_account(payload, client_factory=None):
         return result
 
 
+def read_payload(stream):
+    # Windows PowerShell 5.1 writes a UTF-8 BOM to child stdin when the console input
+    # encoding is UTF-8, and the text-mode stdin uses the ANSI code page. Read bytes
+    # and accept an optional BOM.
+    payload = json.loads(stream.read(32768).decode("utf-8-sig"))
+    if not isinstance(payload, dict):
+        raise ValueError()
+    return payload
+
+
 def main():
     try:
-        payload = json.loads(sys.stdin.read(32768))
-        if not isinstance(payload, dict):
-            raise ValueError()
+        payload = read_payload(sys.stdin.buffer)
+    except Exception:
+        # A malformed request is not a network failure.
+        print(json.dumps({"ok": False, "code": "KAGGLE_REQUEST"}, ensure_ascii=True))
+        return
+    try:
         # Suppress SDK/package messages. Only this bridge's allowlisted JSON is returned.
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             if payload.get("action") == "probe":
