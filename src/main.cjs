@@ -37,12 +37,6 @@ function updateLauncher() {
   const executable=app.isPackaged?portableExecutable()||process.execPath:null;
   return syncManagerLauncher(service,executable).catch(()=>{}); // Only a convenience: never fail the action.
 }
-// The replacement starts after this process exits, so nothing may keep it alive.
-function quitForUpdate() {
-  shutdown=true;clearInterval(timer);clearInterval(kaggleTimer);clearInterval(integrationTimer);clearInterval(updateTimer);
-  const finished=Promise.allSettled([service.close(),gateway.stop(true),kaggle.shutdown()]);
-  Promise.race([finished,new Promise(resolve=>setTimeout(resolve,15000))]).finally(()=>{quitting=true;tray?.destroy();app.quit();});
-}
 async function start() {
   service = new ProfileService(path.join(app.getPath('appData'),'PADSwitcher','data'));
   await service.init();
@@ -52,7 +46,7 @@ async function start() {
   kaggle.on('change',()=>service.changed());
   updater=new Updater({current:app.getVersion(),executable:portableExecutable(),root:service.root,platform:service.platform,onChange:()=>service.changed()});service.updater=updater;
   gateway=new GatewayHub(service);integration=new Integration(service);jetbrains=new JetBrainsIntegration(service);desktop=new DesktopIntegration(service,gateway);await desktop.init();
-  const checkIntegration=()=>integrationFlight||(integrationFlight=(async()=>{const [next,jb,dt]=await Promise.all([integration.status(),jetbrains.status(),desktop.status()]);if(JSON.stringify(service.vscode)!==JSON.stringify(next)||JSON.stringify(service.jetbrains)!==JSON.stringify(jb)||JSON.stringify(service.desktopStatus)!==JSON.stringify(dt)){service.vscode=next;service.jetbrains=jb;service.desktopStatus=dt;service.changed();}})().finally(()=>{integrationFlight=null;}));
+  const checkIntegration=(freshDesktop=false)=>integrationFlight||(integrationFlight=(async()=>{const [next,jb,dt]=await Promise.all([integration.status(),jetbrains.status(),desktop.status({fresh:freshDesktop})]);if(JSON.stringify(service.vscode)!==JSON.stringify(next)||JSON.stringify(service.jetbrains)!==JSON.stringify(jb)||JSON.stringify(service.desktopStatus)!==JSON.stringify(dt)){service.vscode=next;service.jetbrains=jb;service.desktopStatus=dt;service.changed();}})().finally(()=>{integrationFlight=null;}));
   await checkIntegration();
   window = new BrowserWindow({ width: 1260, height: 840, minWidth: 1000, minHeight: 680, title: 'PADSwitcher', icon:path.join(__dirname,'assets','padswitcher.ico'), backgroundColor:'#F6F8FB', autoHideMenuBar:true, show:false, webPreferences: { preload:path.join(__dirname,'preload.cjs'), nodeIntegration:false, contextIsolation:true, sandbox:true, webSecurity:true, devTools:!app.isPackaged } });
   window.webContents.setWindowOpenHandler(() => ({ action:'deny' }));
@@ -62,6 +56,8 @@ async function start() {
   window.webContents.session.webRequest.onBeforeRequest({ urls:['http://*/*','https://*/*','ws://*/*','wss://*/*'] },(_details,callback) => callback({cancel:true}));
   const publish = state => { if (!window?.isDestroyed()) window.webContents.send('pad:state',state); };
   service.on('change',publish);
+  const codexActive=()=>gateway.turns.size>0||gateway.all().some(g=>g.router?.inferring>0);
+  let installingUpdate=false;
   ipcMain.handle('pad:action',async (event,command,args = {}) => {
     if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || !trustedRenderer.accept(event.senderFrame.url)) return { ok:false,error:{message:'Nguồn yêu cầu không hợp lệ.',code:'INVALID_ORIGIN'} };
     try {
@@ -144,9 +140,11 @@ async function start() {
         case 'updateDownload': result = await updater.download(); break;
         case 'updateCancel': updater.cancel(); break;
         case 'updateInstall': {
-          const active=gateway.turns.size;
-          if(active&&args.force!==true)throw new UserError('Codex còn lượt đang chạy.','UPDATE_ACTIVE_TURNS');
-          await updater.install();quitForUpdate();break;
+          if(codexActive())throw new UserError('Chờ các lượt Codex hoàn tất rồi cài bản cập nhật.', 'UPDATE_ACTIVE_TURNS');
+          if(installingUpdate||shutdown||service.foregroundBusy||service.sayHi.flight||gateway.flight||desktop.flight||kaggle.editing)throw new UserError('Thao tác đang hoàn tất. Hãy thử cài bản cập nhật sau.', 'BUSY');
+          installingUpdate=true;
+          try{await updater.install();}finally{installingUpdate=false;}
+          setImmediate(()=>app.quit());break;
         }
         case 'openRelease': await shell.openExternal(RELEASE_PAGE); break;
         case 'edit': result = await service.edit(args.id,args.label,args.notes); break;
@@ -192,7 +190,7 @@ async function start() {
   }); };
   refresh('startup');
   window.on('focus',() => refresh('focus'));
-  window.on('focus',()=>checkIntegration());
+  window.on('focus',()=>checkIntegration(true));
   integrationTimer=setInterval(()=>checkIntegration(),3000);
   timer = setInterval(() => refresh('periodic'), 60 * 1000);
   const refreshKaggle=()=>{if(kaggle.state.settings.autoRefresh)kaggle.refreshAll(true).catch(error=>{if(!window?.isDestroyed())window.webContents.send('pad:refresh-error',publicError(error));});};
@@ -213,11 +211,13 @@ async function start() {
   app.on('before-quit',event => {
     if(quitting)return;
     if(service?.foregroundBusy||desktop?.flight||kaggle?.editing){event.preventDefault();if(service.login)service.cancelLogin();return;}
-    if(gateway.turns.size){event.preventDefault();window.show();dialog.showMessageBox(window,{type:'info',message:text('Codex còn lượt đang chạy','Codex has active turns'),detail:text('Chờ hoàn tất hoặc chọn Dừng gateway trong PADSwitcher trước khi thoát.','Wait for completion or disconnect Codex in PADSwitcher before quitting.')});return;}
+    if(codexActive()){event.preventDefault();window.show();dialog.showMessageBox(window,{type:'info',message:text('Codex còn lượt đang chạy','Codex has active turns'),detail:text('Chờ hoàn tất hoặc chọn Dừng gateway trong PADSwitcher trước khi thoát.','Wait for completion or disconnect Codex in PADSwitcher before quitting.')});return;}
     if(service.busy||service.sayHi.flight||gateway.status!=='stopped'||kaggle.flights.size||kaggle.toolFlight||kaggle.saveFlight){
       event.preventDefault();if(shutdown)return;shutdown=true;
-      clearInterval(kaggleTimer);
-      Promise.all([service.close(),gateway.stop(),kaggle.shutdown()]).then(()=>{quitting=true;clearInterval(timer);tray?.destroy();app.quit();},error=>{shutdown=false;window.show();dialog.showMessageBox(window,{type:'info',message:publicError(error).message});});
+      gateway.stop().then(()=>{
+        clearInterval(timer);clearInterval(kaggleTimer);clearInterval(integrationTimer);clearInterval(updateTimer);
+        return Promise.all([service.close(),kaggle.shutdown()]);
+      }).then(()=>{quitting=true;tray?.destroy();app.quit();},error=>{shutdown=false;window.show();dialog.showMessageBox(window,{type:'info',message:publicError(error).message});});
     }else{quitting=true;clearInterval(timer);tray?.destroy();}
   });
 }

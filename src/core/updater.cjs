@@ -40,7 +40,11 @@ foreach($folder in $folders){
     if($link.TargetPath -ieq $env:PAD_UPDATE_OLD){$link.TargetPath=$env:PAD_UPDATE_NEW;$link.WorkingDirectory=Split-Path -LiteralPath $env:PAD_UPDATE_NEW;$link.Save()}
   }
 }`;
-const RELAUNCH="$ErrorActionPreference='SilentlyContinue'; Wait-Process -Id $env:PAD_UPDATE_PID -Timeout 120; Start-Process -FilePath $env:PAD_UPDATE_NEW";
+const RELAUNCH=String.raw`
+$previous=Get-Process -Id $env:PAD_UPDATE_PID -ErrorAction SilentlyContinue
+if($previous -and -not $previous.WaitForExit(120000)){exit 1}
+Start-Process -FilePath $env:PAD_UPDATE_NEW
+`;
 class Updater{
   constructor({current,executable=null,root,platform,onChange=()=>{},fetch:request=fetch,spawn:start=spawn,pid=process.pid}){
     Object.assign(this,{current,executable,root,platform,onChange,request,start,pid});

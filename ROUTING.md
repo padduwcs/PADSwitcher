@@ -4,7 +4,7 @@
 
 ## Quyết định triển khai
 
-Tham khảo cơ chế account fallback của 9router, không sao chép bộ dịch request/provider hoặc các thao tác sửa schema. PADSwitcher triển khai relay riêng với phạm vi hẹp: chỉ Codex Responses, chỉ quota có cấu trúc, giữ nguyên byte request.
+PADSwitcher triển khai relay riêng cho các endpoint của Codex, giữ nguyên byte yêu cầu và chỉ đổi tài khoản tự động khi nhận lỗi quota có cấu trúc.
 
 [OpenAI Docs về cấu hình](https://learn.chatgpt.com/docs/config-file/config-advanced) cho phép đặt `openai_base_url` cho provider OpenAI gốc. [Yêu cầu gateway](https://learn.chatgpt.com/docs/enterprise/gateway-compatibility) yêu cầu giữ SSE, history, tool call/result và phân biệt lỗi. Đã đối chiếu mã nguồn OpenAI Codex `rust-v0.160.0`, `model-provider-info/src/lib.rs` và `core/src/client.rs`: HTTP 426 khi kết nối model WebSocket kích hoạt fallback HTTP theo session. Đây là hành vi đã thử bằng binary 0.160.0 trên máy; các bản mới vẫn cần kiểm chứng khi cập nhật.
 
@@ -35,6 +35,8 @@ trong cùng chế độ có hiệu lực từ lần gọi model tiếp theo, gi�
 7. Không có `turn/start` thứ hai hoặc input “tiếp tục”. Sau khi hết các lượt đang chạy của backend đó, native account được đồng bộ với lựa chọn của relay.
 8. Mỗi request tới model mang credential của relay, nên chọn tài khoản thủ công đổi relay ngay. Bước đang stream chạy nốt, không bị cắt; lần gọi kế tiếp dùng tài khoản mới với cùng cơ chế như khi hết quota. Việc đổi hoặc đồng bộ tài khoản không chặn `turn/start` của các phiên khác.
 
+Tạo ảnh, chỉnh ảnh và tìm kiếm web đi qua cùng máy chủ Codex cố định. Relay chuyển nguyên nội dung và giữ tài khoản đã gửi nếu dịch vụ từ chối yêu cầu.
+
 ## Ranh giới an toàn
 
 - Chỉ tài khoản cá nhân Free/Plus/Pro đã xác định. Tài khoản tổ chức và gói chưa rõ bị từ chối ở tuyến này; không chuyển dữ liệu của workspace được quản lý qua tuyến cá nhân. Nếu token hoặc metadata cho biết gói tổ chức, tuyến cá nhân bị chặn, kể cả trong lúc thông tin gói đang chuyển đổi.
@@ -54,6 +56,7 @@ trong cùng chế độ có hiệu lực từ lần gọi model tiếp theo, gi�
 
 - `test/model-router.test.cjs`: retry ở đầu và sau tool giữ byte request, SSE chunk/CRLF, không retry sau output, không rotate khi disabled/chọn thủ công, tham chiếu account, gói tổ chức, auth refresh, zstd compact, exhaustion, browser/capability/redirect, 426, disconnect.
 - `test/model-router-lifecycle.test.cjs`: bảo vệ native account, routed account và các account đang có request.
+- `npm run smoke:tools`: kiểm tra tạo ảnh, chỉnh ảnh và tìm kiếm web qua relay bằng Codex native và máy chủ giả lập. Dùng `PADSWITCHER_TOOLS_CODEX` để chọn engine đi kèm VS Code hoặc Codex Desktop.
 - `node scripts/router-native-smoke.cjs --live`: native Codex 0.160.0 + model fixture cục bộ; policy discovery read-only bằng phiên thật. Initial và post-tool đều một turn completed, không failed turn; tool ghi marker đúng một lần; request A/B giống từng byte; không thêm continuation; auth chung giữ nguyên hash.
 - `node scripts/router-live-smoke.cjs --live --inference`: đã kiểm chứng bằng hai phản hồi ngắn thật với model mặc định do Codex trả về (`gpt-6.1-sol`). A trả marker; quota được chèn **cục bộ** trước lần gọi tiếp theo; B nhận request y hệt và nhớ marker. Hai turn completed trong cùng thread, không phát sinh continuation. Không ép tài khoản hết quota, không tiêu thụ reset hay sửa dự án người dùng.
 - Giao diện được xem và kiểm thử Electron sáng/tối, Việt/Anh, cửa sổ thường và 1000 × 680. Ảnh dùng dữ liệu mẫu trong `artifacts/electron-qa`.

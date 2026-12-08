@@ -356,6 +356,8 @@ test('an update downloads beside the app, passes its checksum and repoints short
   assert.equal((await fs.readdir(f.folder)).length,2);
   await updater.install();assert.equal(f.scripts[0].env.PAD_UPDATE_OLD,f.executable);assert.equal(f.scripts[0].env.PAD_UPDATE_NEW,target);
   const start=f.spawned[0];assert.equal(start.options.detached,true);assert.equal(start.options.env.PAD_UPDATE_PID,'4242');assert.equal(start.options.env.PORTABLE_EXECUTABLE_FILE,undefined);
+  const relaunch=Buffer.from(start.args.at(-1),'base64').toString('utf16le');
+  assert.match(relaunch,/if\(\$previous -and -not \$previous\.WaitForExit\(120000\)\)\{exit 1\}[\s\S]+Start-Process/);
   assert(!start.args.join(' ').includes(target),'paths reach PowerShell only through its environment');
   assert(f.requests.every(r=>r.options.headers['user-agent'].startsWith('PADSwitcher/')&&!JSON.stringify(r.options.headers).includes('authorization')));
 });

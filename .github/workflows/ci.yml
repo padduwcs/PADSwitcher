@@ -43,6 +43,9 @@ jobs:
       - run: npm run dist
       - run: node scripts/run-electron.cjs scripts/electron-packaged-smoke.cjs
       - run: npm run smoke:executables
+      - name: Install Codex for standalone tool checks
+        run: npm install --global @openai/codex@0.174.0-alpha.17
+      - run: npm run smoke:tools
       - name: SHA-256
         shell: pwsh
         run: |

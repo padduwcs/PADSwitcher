@@ -22,7 +22,7 @@ function validBearer(value,token){const bytes=Buffer.from(String(value||''));con
 class Gateway {
   constructor(service,options={}) {
     this.service=service;this.root=options.root||path.join(service.root,'gateway');this.options=options;
-    this.status='stopped';this.profileId=null;this.pendingId=null;this.pendingSource=null;this.changing=false;this.clients=new Set();this.turns=new Map();this.error=null;this.refreshFlight=null;this.generation=0;
+    this.status='stopped';this.profileId=null;this.pendingId=null;this.pendingSource=null;this.changing=false;this.clients=new Set();this.turns=new Map();this.error=null;this.refreshFlight=null;this.generation=0;this.selectionRequest=0;
     service.gateway=this;
     this.recovery=new Recovery(this);
     this.knownTurns=new Map();
@@ -111,8 +111,11 @@ class Gateway {
     // from the next model call, exactly like a quota rotation. A step already
     // streaming finishes normally. Native auth follows once this backend is idle.
     if(!this.options.sharedRouter){
-      const generation=this.generation,bundle=await this.bundle(id);
-      if(this.generation!==generation)return;
+      const generation=this.generation,request=++this.selectionRequest;
+      const isCurrent=()=>this.generation===generation&&this.selectionRequest===request&&this.status==='ready';
+      let bundle;
+      try{bundle=await this.bundle(id);}catch(error){if(isCurrent())throw error;return;}
+      if(!isCurrent())return;
       if(!personalPlan(bundle.chatgptPlanType))throw new UserError('Bộ định tuyến hiện hỗ trợ tài khoản cá nhân Free, Plus và Pro. Tài khoản tổ chức cần luồng kết nối riêng.', 'GATEWAY_ROUTER_PLAN');
       const from=this.router.profileId;
       if(from!==id){
@@ -319,6 +322,7 @@ class Gateway {
   async stop(force=false){
     if(!force&&this.status==='ready')await this.reconcile();
     if(this.turns.size&&!force)throw new UserError('Codex còn yêu cầu đang chạy. Dừng hoặc chờ hoàn tất trước khi tắt gateway.', 'GATEWAY_ACTIVE');
+    if(this.status!=='stopped')this.log('gateway_stopping',{reason:force?'forced':'requested',activeTurns:this.turns.size});
     clearInterval(this.pollTimer);this.pollTimer=null;
     this.recovery.cancel();
     this.generation++;this.status='stopping';this.pendingId=null;this.changed();

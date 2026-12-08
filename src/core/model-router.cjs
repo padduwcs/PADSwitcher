@@ -1,5 +1,5 @@
 'use strict';
-// A local, capability-protected Responses relay. No prompt/response/token logging.
+// A local, capability-protected Codex relay. No prompt/response/token logging.
 // Retry only an explicit account-quota rejection, before any stream is committed.
 const http=require('node:http');
 const crypto=require('node:crypto');
@@ -11,7 +11,8 @@ const MAX_BODY=64*1024*1024,MAX_PEEK=128*1024,MAX_ERROR=1024*1024;
 // measured in VALIDATION.md). This limit sits above that budget: it stops only a
 // runaway loop and must never cut native retries short.
 const UNCERTAIN_ATTEMPT_LIMIT=32;
-const ROUTES=new Map([['responses','POST'],['responses/compact','POST'],['responses/lite','POST'],['models','GET'],['web_search','POST']]);
+const STANDALONE_ROUTES=new Set(['images/generations','images/edits','alpha/search']);
+const ROUTES=new Map([['responses','POST'],['responses/compact','POST'],['responses/lite','POST'],['models','GET'],['web_search','POST'],...Array.from(STANDALONE_ROUTES,route=>[route,'POST'])]);
 const PRELUDE=new Set(['response.created','response.in_progress','response.queued']);
 function quotaError(value){const e=value?.error||value?.response?.error;return !!e&&[e.type,e.code].includes('usage_limit_reached');}
 function decodeRequest(bytes,encoding){
@@ -140,10 +141,15 @@ class ModelRouter {
   async handle(req,res){
     if(!this.authorized(req)){this.error(res,401,'unauthorized','Local model connection rejected.');return;}
     const suffix=req.url.slice(this.capability.length+2),route=suffix.split('?')[0];
-    if(!ROUTES.has(route)||req.method!==ROUTES.get(route)){this.error(res,404,'not_found','Unsupported model route.');return;}
+    const method=ROUTES.get(route);
+    if(!method||req.method!==method){
+      this.log('model_route_rejected',{route:method?route:'unknown',reason:method?'wrong_method':'unknown_route'});
+      this.error(res,404,'not_found','Unsupported model route.');return;
+    }
     if(this.active>=16){this.error(res,503,'router_busy','Too many model requests.');return;}
+    const standalone=STANDALONE_ROUTES.has(route),track=req.method==='POST'&&route.startsWith('responses');
     // `active` includes catalog reads. Only `inferring` means model work is running.
-    const inference=req.method==='POST'&&route.startsWith('responses'),controller=new AbortController(),epoch=this.epoch;this.requests.add(controller);this.active++;if(inference)this.inferring++;
+    const inference=track||standalone,controller=new AbortController(),epoch=this.epoch;this.requests.add(controller);this.active++;if(inference)this.inferring++;
     let abortReason=null;const abort=reason=>{abortReason??=reason;controller.abort();};
     res.once('close',()=>{if(!res.writableFinished)abort('client_closed');});
     controller.signal.addEventListener('abort',()=>res.destroy(),{once:true});
@@ -158,15 +164,15 @@ class ModelRouter {
       if(req.method==='POST'){
         try{body=decodeRequest(bytes,req.headers['content-encoding']);}catch{this.error(res,400,'invalid_request','Invalid model request.');return;}
       }
-      const track=req.method==='POST'&&route.startsWith('responses');
       if(track){requestKey=this.requestKey(req,route,bytes,body);if((this.failedRequests.get(requestKey)||0)>=(this.options.uncertainAttemptLimit||UNCERTAIN_ATTEMPT_LIMIT)){this.usage.blockedReplays++;this.log('model_replay_blocked',{route});this.note('blocked','Bước này đã lỗi nhiều lần liên tiếp vượt mức thử lại của Codex. Đã dừng gửi lặp để tránh tốn quota; bạn có thể nhắn tiếp trong cùng chat.');this.error(res,400,'model_replay_blocked','This model step kept failing beyond the native retry budget. Automatic retry stopped to avoid unbounded usage. Send a new message in this chat to continue.');return;}}
       const observe=track?observeUsage(this.usage,ok=>{if(ok)streamCompleted=true;else streamFailed=true;}):()=>{};
       if(track){this.usage.requests++;this.usage.lastModel=typeof body?.model==='string'&&/^[a-z0-9_.-]{1,80}$/i.test(body.model)?body.model:null;this.usage.lastEffort=['none','minimal','low','medium','high','xhigh','max'].includes(body?.reasoning?.effort)?body.reasoning.effort:null;}
-      const canReplay=replayable(body),attempted=new Set(),deadline=Date.now()+120000;
+      // Standalone tools can carry references created under their original account.
+      const canReplay=!standalone&&replayable(body),attempted=new Set(),deadline=Date.now()+120000;
       let first=this.profileId||this.g.profileId,lastQuota=null,selection=this.selection;
       while(!controller.signal.aborted&&epoch===this.epoch){
         if(selection!==this.selection){first=this.profileId;selection=this.selection;}
-        const id=this.candidates(first,attempted)[0];
+        const id=standalone?first:this.candidates(first,attempted)[0];
         if(!id||Date.now()>deadline){
           if(lastQuota){this.note('exhausted','Không còn tài khoản dự phòng khả dụng.');this.error(res,429,'usage_limit_reached','No available fallback account.');}
           else {this.note('exhausted','Không còn tài khoản dự phòng khả dụng.');this.error(res,429,'usage_limit_reached','No available account.');}
@@ -214,9 +220,9 @@ class ModelRouter {
             this.note('retrying','Hết quota: đang thử tài khoản dự phòng cho cùng lần gọi model.',id);
             break;
           }
-          if(quota&&!canReplay)this.note('blocked','Yêu cầu dùng trạng thái riêng của tài khoản; không tự phát lại.');
+          if(quota&&!canReplay&&!standalone)this.note('blocked','Yêu cầu dùng trạng thái riêng của tài khoản; không tự phát lại.');
           if(quota&&this.g.service.state.autoSwitch?.enabled&&!personal)this.note('blocked','Tự đổi chỉ hỗ trợ tài khoản cá nhân Free, Plus và Pro đã xác định.');
-          if(response.ok){this.rememberTurnState(response,id,req.headers);this.routeSelected(id,selection);accepted=true;}
+          if(response.ok&&!standalone){this.rememberTurnState(response,id,req.headers);this.routeSelected(id,selection);accepted=true;}
           await this.forward(response,res,prefix,streamReader,touch,observe);return;
         }
       }
@@ -264,7 +270,7 @@ class ModelRouter {
   async forward(response,res,prefix=[],reader=null,touch=()=>{},observe=()=>{}){
     const headers={'Cache-Control':'no-store'};
     for(const [key,value]of response.headers){
-      if(/^(content-type|retry-after|x-request-id|x-codex-turn-state|x-models-etag|openai-model|x-reasoning-included|x-codex-promo-message)$/.test(key)||/^x-codex-(primary-|secondary-|credits-|rate-limit-|safety-buffering-)/.test(key)||/^x-[a-z0-9-]+-(primary|secondary)-(used-percent|window-minutes|reset-at)$/.test(key)||/^x-codex-[a-z0-9-]+-limit-name$/.test(key))headers[key]=value;
+      if(/^(content-type|retry-after|x-request-id|x-codex-imagegen-request-id|x-codex-turn-state|x-models-etag|openai-model|x-reasoning-included|x-codex-promo-message)$/.test(key)||/^x-codex-(primary-|secondary-|credits-|rate-limit-|safety-buffering-)/.test(key)||/^x-[a-z0-9-]+-(primary|secondary)-(used-percent|window-minutes|reset-at)$/.test(key)||/^x-codex-[a-z0-9-]+-limit-name$/.test(key))headers[key]=value;
     }
     res.writeHead(response.status,headers);
     const write=async value=>{
