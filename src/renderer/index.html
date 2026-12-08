@@ -57,7 +57,7 @@
     <div class="connection-footer"><button class="button ghost danger-text" id="stop-gateway">Dừng kết nối</button></div>
     <details class="panel disclosure"><summary>Gỡ kết nối VS Code</summary><p>Trả lại đường dẫn Codex trước khi thiết lập. Sau đó Reload Window để áp dụng.</p><button class="button secondary" id="restore-vscode">Khôi phục cấu hình VS Code trước</button></details>
     <details class="panel disclosure"><summary>Gỡ kết nối JetBrains</summary><p>Chọn lại Codex bình thường trong AI Chat. Nút bên dưới chỉ gỡ agent Codex · PADSwitcher, giữ các agent và đăng nhập khác.</p><button class="button secondary" id="restore-jetbrains">Gỡ agent PADSwitcher</button></details>
-    <details class="panel disclosure"><summary>Gỡ kết nối desktop</summary><p>Thoát desktop, gỡ kết nối tại đây rồi mở ChatGPT/Codex từ menu hệ thống để dùng lại đăng nhập ban đầu. Hội thoại và tệp đăng nhập cũ được giữ nguyên.</p><button class="button secondary" id="disconnect-desktop">Gỡ kết nối desktop</button></details>
+    <details class="panel disclosure"><summary>Gỡ kết nối desktop</summary><p>Thoát desktop, gỡ kết nối tại đây rồi mở ChatGPT/Codex từ menu hệ thống để dùng lại đăng nhập ban đầu. Hội thoại và tệp đăng nhập cũ được giữ nguyên.</p><p class="field-help hidden" id="desktop-disconnect-blocked" aria-live="polite">Thoát desktop đã kết nối trước khi gỡ kết nối.</p><button class="button secondary" id="disconnect-desktop" aria-describedby="desktop-disconnect-blocked">Gỡ kết nối desktop</button></details>
   </section>
   <section id="kaggle-page" class="page hidden" data-literal aria-label="Kaggle"><div id="kaggle-content"></div></section>
   <section id="settings-page" class="page hidden">

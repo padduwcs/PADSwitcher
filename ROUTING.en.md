@@ -23,6 +23,8 @@ Changing a group never moves an active socket to another backend. PADSwitcher wa
 7. No second `turn/start` or synthetic “continue” input is created. Native account state is reconciled once that backend's active work finishes.
 8. Every model request carries the relay's credential, so a manual choice changes the relay at once. A streaming step finishes uninterrupted and the next model call uses the new account, the same way a quota rotation does. Neither a switch nor an auth sync blocks `turn/start` in other sessions.
 
+Standalone image generation, image edits and web search go to the same fixed Codex upstream. Each request uses the selected account and keeps that account if the upstream rejects the request after it has been sent. The image and search payloads are forwarded byte for byte.
+
 ## Safety boundaries
 
 - Automatic routing supports identified personal Free/Plus/Pro accounts. Organization and unknown managed plans are rejected from cross-account routing.
@@ -50,6 +52,8 @@ The automated suite covers:
 - bounded diagnostics that retain no prompts, credentials, or identifiers.
 
 `npm run smoke:protocol` runs a real compatible Codex binary against local model fixtures and synthetic credentials. It verifies initial and post-tool fallback in one turn, byte-identical A/B requests, preserved cache metadata, and tools executed once. Optional live diagnostics are documented in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md); they are not part of routine checks.
+
+`npm run smoke:tools` uses native Codex with the standalone tools against local fixtures, verifies both image files and exercises web search. Set `PADSWITCHER_TOOLS_CODEX` to select the engine bundled with a specific client.
 
 See [VALIDATION.md](VALIDATION.md) for the current release evidence and known limits.
 

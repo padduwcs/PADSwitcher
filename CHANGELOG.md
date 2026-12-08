@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.21.2 — 2026-12-08
+
+### Fixed
+
+- Native Codex image generation, image editing and standalone web search now work through the model relay.
+- The most recent account selection wins when credential checks finish out of order. Account cards keep keyboard focus during background updates.
+- The Desktop connection controls explain when Codex Desktop must close before a disconnect or conversation-folder change.
+- Updates wait for Codex work to finish and reopen the new version after the previous manager exits.
+
+### Added
+
+- Native image and search smoke tests run in Windows CI and before release. Connection logs distinguish gateway shutdowns, requested client reconnects and rejected model routes.
+
 ## 1.21.1 — 2026-11-30
 
 ### Fixed

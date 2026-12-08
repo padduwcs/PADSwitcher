@@ -69,6 +69,24 @@ test('choosing an account in a quota cooldown lifts that cooldown only',async t=
   const f=await setup(t),{hub,a,b,service}=f;service.state.quotaCooldowns={[a.id]:Date.now()+60000,[b.id]:Date.now()+60000};
   await hub.start(b.id);assert.equal(hub.shared.router.profileId,b.id);assert.deepEqual(Object.keys(service.state.quotaCooldowns),[a.id]);
 });
+test('an older account selection cannot overwrite a newer click when credential lookup finishes out of order',async t=>{
+  const f=await setup(t),{hub,a,b,service}=f;
+  const client=await f.client(hub.shared);
+  const turn=(await client.request('turn/start',{threadId:'switch-race',input:[]})).turn;
+  const lookup=service.accessBundle.bind(service);
+  let release;
+  const held=new Promise(resolve=>{release=resolve;});
+  service.accessBundle=async(id,...args)=>{
+    if(id===b.id)await held;
+    return lookup(id,...args);
+  };
+  const older=hub.start(b.id);
+  try{await hub.start(a.id);}finally{release();}
+  await older;
+  assert.equal(hub.view().profileId,a.id);assert.equal(hub.view().activeTurns,1);
+  assert.equal(service.state.gatewayProfileId,a.id);
+  await client.request('fixture/complete',{turnId:turn.id});
+});
 test('with the router, goals reach native Codex and realtime stays refused',async t=>{
   const f=await setup(t),vscode=await f.client(f.hub.shared);
   await vscode.request('thread/goal/get',{threadId:'with-goal'});await assert.rejects(vscode.request('thread/realtime/start',{threadId:'with-goal'}));

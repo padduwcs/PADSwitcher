@@ -8,7 +8,9 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
   for(const [kind,binary]of [['unpacked',path.join(output,'win-unpacked/PADSwitcher.exe')],['portable',path.join(output,`PADSwitcher-${version}-Windows.exe`)]]){
     await fs.access(binary);const root=await fs.mkdtemp(path.join(parent,kind+'-'));await fs.mkdir(path.join(root,'codex'));
     const server=net.createServer();await new Promise(r=>server.listen(0,'127.0.0.1',r));const port=server.address().port;await new Promise(r=>server.close(r));
-    const env={...process.env,PADSWITCHER_APPDATA_DIR:root,CODEX_HOME:path.join(root,'codex')};delete env.ELECTRON_RUN_AS_NODE;delete env.NODE_OPTIONS;delete env.PADSWITCHER_CONNECTION_FILE;
+    const env={...process.env,PADSWITCHER_APPDATA_DIR:root,CODEX_HOME:path.join(root,'codex')};
+    for(const key of Object.keys(env))if(/^(PORTABLE_EXECUTABLE_|ELECTRON_)/.test(key))delete env[key];
+    delete env.NODE_OPTIONS;delete env.PADSWITCHER_CONNECTION_FILE;
     const child=spawn(binary,[`--remote-debugging-port=${port}`],{env,stdio:'ignore',windowsHide:true});let launchError,socket;child.on('error',e=>launchError=e);
     try{
       // Cold portable extraction and Windows first-use checks can exceed 40s on

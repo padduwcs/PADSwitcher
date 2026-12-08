@@ -94,7 +94,10 @@ class GatewayHub{
       // Do not interrupt any active work. Recheck after asynchronous setup/save.
       if(working()){this.service.state.clientRoutes[scope]=previous;await this.service.save();throw new UserError('Một lượt mới vừa bắt đầu. Giữ chế độ hiện tại và thử lại sau.', 'GATEWAY_ACTIVE');}
       committed=true;
-      for(const c of old.clients)if(c.kind===scope)c.front.close(1012,'Account mode changed; reconnect client');
+      for(const c of old.clients)if(c.kind===scope){
+        old.log('client_reconnect_requested',{kind:scope,code:1012,reason:'account_mode_changed'});
+        c.front.close(1012,'Account mode changed; reconnect client');
+      }
       if(mode==='shared'&&this.private.has(scope)){await old.stop(true);this.private.delete(scope);}
       return {reconnect:true};
     }catch(e){if(next){await next.stop(true);this.private.delete(scope);}throw e;}

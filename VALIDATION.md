@@ -1,4 +1,11 @@
-# PADSwitcher 1.21.0 — validation
+# PADSwitcher — validation
+
+## Routing and update handover — 2026-12-08
+
+- Native generation, editing and web search run against loopback fixtures. The image smoke checks the files written by the engine. Tested on `0.171.0-alpha.13.2` and `0.174.0-alpha.17`.
+- Native switching checks on `0.160.0`, `0.171.0-alpha.13.2` and `0.174.0-alpha.17` preserved the active stream and applied selection at the next step. The continuity suite completed 14 turns across 12 quota rotations with one tool write per turn.
+- Regression tests cover selections that resolve out of order, keyboard focus during account updates, Desktop disconnect feedback and the update guard while a turn is active.
+- VS Code extension-host restarts were observed locally. The logs show the renderer terminating the host before the relay loses the client. The initiating action remains unverified.
 
 ## Concurrency, reordering, updates and shared layout — 2026-11-07
 

@@ -3,6 +3,7 @@ const $ = selector => document.querySelector(selector);
 const e = value => String(value ?? '').replace(/[&<>"']/g,c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let state, selectedId = null, page = 'services', privacy = localStorage.getItem('pad-hide-email') === '1', modalSubmit;
 let accountScope=localStorage.getItem('pad-account-scope')||'shared',renderQueued=false,focusCard=null;
+let accountCards;
 // Each action tracks itself: only its own button waits, never the whole window.
 const running=new Map(),runKey=(command,args={})=>command+':'+(args.id||args.scope||'');
 const isRunning=(command,id='')=>running.has(command+':'+id);
@@ -90,10 +91,16 @@ function render() {
   if (!profiles.some(p => p.id === selectedId)) selectedId = profiles.find(p=>p.id===state.gateway?.profileId)?.id || profiles[0]?.id || null;
   $('#account-layout').classList.toggle('hidden',!profiles.length);
   $('#no-results').classList.toggle('hidden',!state.profiles.length || profiles.length > 0);
-  $('#account-list').innerHTML = profiles.map(p => `<button class="account-card${p.id === selectedId ? ' selected' : ''}" data-id="${e(p.id)}" ${query?'':`data-reorder-id="${e(p.id)}" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"`} aria-pressed="${p.id === selectedId}"><div class="card-head"><span class="drag-grip" aria-hidden="true"></span><div class="avatar">${e(initials(p))}</div><div class="card-identity" data-literal><strong>${e(p.label)}</strong><small>${e(email(p))}</small></div>${p.refreshing?'<span class="card-sync" role="img" aria-label="Đang cập nhật"></span>':''}${badge(p)}</div><div class="card-quota">${windows(p).length ? windows(p).slice(0,2).map(w => progress(w,true)).join('') : '<span class="quota-unavailable">Cập nhật để xem quota</span>'}</div><div class="timestamp${stale(p) ? ' stale' : ' fresh'}">${e(quotaAge(p))}${p.quotaAt && stale(p) ? ' · Dữ liệu cũ' : ''}</div></button>`).join('');
-  document.querySelectorAll('.account-card').forEach(card => card.addEventListener('click',() => { selectedId = card.dataset.id; render(); document.querySelector('.account-card.selected')?.focus({preventScroll:true}); }));
+  const list=$('#account-list');
+  const focused=list.contains(document.activeElement)?document.activeElement.dataset.id:null;
+  const cards=profiles.map(p => `<button class="account-card${p.id === selectedId ? ' selected' : ''}" data-id="${e(p.id)}" ${query?'':`data-reorder-id="${e(p.id)}" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"`} aria-pressed="${p.id === selectedId}"><div class="card-head"><span class="drag-grip" aria-hidden="true"></span><div class="avatar">${e(initials(p))}</div><div class="card-identity" data-literal><strong>${e(p.label)}</strong><small>${e(email(p))}</small></div>${p.refreshing?'<span class="card-sync" role="img" aria-label="Đang cập nhật"></span>':''}${badge(p)}</div><div class="card-quota">${windows(p).length ? windows(p).slice(0,2).map(w => progress(w,true)).join('') : '<span class="quota-unavailable">Cập nhật để xem quota</span>'}</div><div class="timestamp${stale(p) ? ' stale' : ' fresh'}">${e(quotaAge(p))}${p.quotaAt && stale(p) ? ' · Dữ liệu cũ' : ''}</div></button>`).join('');
+  if(cards!==accountCards){
+    accountCards=cards;list.innerHTML=cards;
+    for(const card of list.children)card.onclick=()=>{selectedId=card.dataset.id;render();list.querySelector('.account-card.selected')?.focus({preventScroll:true});};
+  }
   $('#reorder-hint').classList.toggle('hidden',state.profiles.length<2||!!query);
-  if(focusCard){document.querySelector('#account-list [data-id="'+focusCard+'"]')?.focus({preventScroll:true});focusCard=null;}
+  const nextFocus=focusCard||focused;
+  if(nextFocus){[...list.children].find(card=>card.dataset.id===nextFocus)?.focus({preventScroll:true});focusCard=null;}
   const p = state.profiles.find(p => p.id === selectedId); renderDetail(p);
   const g=gatewayForScope()||{status:'stopped'};
   renderConnectionStatus(state.gateway||g);
@@ -106,8 +113,10 @@ function render() {
   if(ui.language==='en'&&desktop.connected&&!desktop.lastError)$('#desktop-next').textContent='Codex desktop is using '+(desktopProfile?.label||'the selected account')+'.';
   $('#desktop-home-value').textContent=desktop.home||'';
   $('#open-desktop-connected').disabled=desktop.launching||!desktop.available||!state.gateway?.profileId||!!desktop.connected;
-  $('#disconnect-desktop').disabled=desktop.launching||desktop.configuration!=='configured';
-  $('#desktop-home-pick').disabled=desktop.launching||!!desktop.connected;
+  const desktopOpen=!!(desktop.running||desktop.connected);
+  $('#disconnect-desktop').disabled=desktop.launching||desktopOpen||desktop.configuration!=='configured';
+  $('#desktop-home-pick').disabled=desktop.launching||desktopOpen;
+  $('#desktop-disconnect-blocked').classList.toggle('hidden',!desktopOpen||desktop.configuration!=='configured');
   mark('#open-desktop-connected',desktop.launching);mark('#disconnect-desktop',isRunning('desktopDisconnect'));
 
   $('#gateway-status').textContent=({stopped:'Chưa bật kết nối',starting:'Đang khởi động Codex…',ready:'Đã kết nối Codex',stopping:'Đang dừng…',error:'Kết nối cần khởi động lại'}[g.status]||g.status);
@@ -174,7 +183,13 @@ function renderDetail(p) {
       <details class="legacy-actions" id="profile-legacy" ${previous.has('profile-legacy')?'open':''}><summary>Nâng cao</summary><p class="field-help">${ui.language==='en'?'Source: Codex service':'Nguồn: dịch vụ Codex'}${p.quotaAt?' · '+e(time(p.quotaAt)):''}. ${windows(p).map(w=>e(ui.t(windowName(w)))+': '+Math.round(w.usedPercent)+(ui.language==='en'?'% used':'% đã dùng')).join(' · ')}. ${ui.language==='en'?'The options below do not support auto-switching.':'Các cách dùng bên dưới không hỗ trợ tự đổi.'}</p><button class="button secondary" id="use-desktop" ${p.desktopActive ? 'disabled' : ''}>${p.desktopActive ? 'Phiên dùng chung hiện tại' : 'Đổi phiên chung · cần đóng Codex'}</button><div class="cli-actions"><button class="button secondary" id="launch-cli" ${p.running ? 'disabled' : ''}>${p.running ? 'CLI riêng đang mở' : 'Mở CLI riêng'}</button><button class="button secondary" id="resume-cli" ${p.running ? 'disabled' : ''}>Tiếp tục CLI riêng</button></div></details></details>
     </div>`;
   document.querySelectorAll('[data-reset-credit]').forEach(button => button.onclick = () => resetModal(p,button.dataset.resetCredit || null));
-  $('#use-gateway').onclick = async()=>{const r=await call('gateway',{id:p.id,scope:accountScope});if(r)toast(gatewayForScope()?.pendingId?'Sẽ chuyển khi lượt đang chạy hoàn tất.':gatewayForScope()?.activeTurns?'Đã chuyển sang '+p.label+'. Lần gọi model tiếp theo sẽ dùng tài khoản này.':'Đang dùng '+p.label+'.');};
+  $('#use-gateway').onclick = async()=>{
+    const scope=accountScope;
+    if(!await call('gateway',{id:p.id,scope}))return;
+    const g=scope==='shared'?state.gateway:state.gateway?.scopes?.[scope];
+    if(g?.pendingId===p.id)toast('Sẽ chuyển khi lượt đang chạy hoàn tất.');
+    else if(g?.profileId===p.id)toast(g.activeTurns?'Đã chuyển sang '+p.label+'. Lần gọi model tiếp theo sẽ dùng tài khoản này.':'Đang dùng '+p.label+'.');
+  };
   if(state.platform==='unix'){
     $('#use-desktop').textContent='Dùng trong Codex desktop';
     $('#use-desktop').disabled=state.desktop?.launching||!state.desktop?.available;
@@ -199,17 +214,18 @@ function renderUpdate() {
   $('#update-status').textContent='PADSwitcher '+(u.current||state.version||'')+(lines[u.status]?' · '+ui.t(lines[u.status]):'');
   const action=u.supported||u.status!=='available'?UPDATE_LABELS[u.status]:'Mở trang phát hành';
   $('#update-action').classList.toggle('hidden',!action);if(action)$('#update-action').textContent=ui.t(action);
+  const waiting=u.status==='ready'&&!!state.gateway?.activeTurns;
+  $('#update-action').disabled=waiting;
   $('#update-check').disabled=['checking','downloading'].includes(u.status);mark('#update-check',u.status==='checking');
   $('#update-progress').classList.toggle('hidden',u.status!=='downloading');$('#update-progress').value=u.progress||0;
-  $('#update-error').classList.toggle('hidden',!u.error);$('#update-error').textContent=u.error?ui.error({message:u.error}):'';
+  $('#update-error').classList.toggle('hidden',!u.error&&!waiting);$('#update-error').textContent=u.error?ui.error({message:u.error}):waiting?ui.t('Chờ các lượt Codex hoàn tất rồi cài bản cập nhật.'):'';
   const notes=u.notes?.[ui.language]||'';$('#update-notes').classList.toggle('hidden',!notes);$('#update-notes-text').textContent=notes;
   $('#update-pill').classList.toggle('hidden',!['available','downloading','ready'].includes(u.status));
   if(v)$('#update-pill').textContent=u.status==='ready'?ui.t('Cài bản '+v):ui.t('Có bản '+v);
   $('#auto-update').checked=state.settings.autoUpdate!==false;
 }
 function installUpdate(){
-  const turns=state.gateway?.activeTurns||0;
-  showModal('Cài đặt bản cập nhật?',`<p>PADSwitcher sẽ đóng rồi tự mở bản ${e(state.update.version)}. Shortcut của bạn được chuyển sang bản mới; bản cũ vẫn nằm trên máy.</p>${turns?`<p>${ui.language==='en'?turns+' active Codex turns will be interrupted.':turns+' lượt Codex đang chạy sẽ bị ngắt.'}</p>`:''}<p class="field-help">Kết nối Codex tạm ngắt. Sau khi mở lại, chạy Developer: Reload Window trong VS Code một lần.</p>`,async()=>{closeModal();await call('updateInstall',{force:true});},'Cài đặt và khởi động lại');
+  showModal('Cài đặt bản cập nhật?',`<p>PADSwitcher sẽ đóng rồi tự mở bản ${e(state.update.version)}. Shortcut của bạn được chuyển sang bản mới; bản cũ vẫn nằm trên máy.</p><p class="field-help">Mở lại kết nối Codex nếu ứng dụng yêu cầu sau khi cập nhật.</p>`,async()=>{closeModal();await call('updateInstall');},'Cài đặt và khởi động lại');
 }
 $('#update-check').onclick=async()=>{const r=await call('updateCheck');if(r&&r.result?.status==='current')toast('Bạn đang dùng bản mới nhất.');};
 $('#update-action').onclick=()=>{

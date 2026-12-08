@@ -14,6 +14,42 @@ async function fixture(t,handler,enabled=true,options={}){
   const call=(body,headers={},path='responses')=>fetch(r.baseUrl+'/'+path,{method:'POST',headers:{authorization:'Bearer native-fixture','content-type':'application/json',...headers},body:Buffer.isBuffer(body)?body:JSON.stringify(body)});
   return {r,g,seen,events,call};
 }
+test('standalone native image and search requests preserve their JSON, selected account and response metadata',async t=>{
+  const logs=[];
+  const f=await fixture(t,(req,res)=>{
+    res.writeHead(200,{'Content-Type':'application/json','x-codex-imagegen-request-id':'fixture-image-request'});
+    res.end('{"data":[{"b64_json":"fixture"}]}');
+  });
+  f.g.log=(type,fields)=>logs.push({type,...fields});
+  f.r.select('b');
+  f.g.service.state.quotaCooldowns.b=Date.now()+10000;
+  for(const [route,body] of [
+    ['images/generations',{prompt:'Fixture generation'}],
+    ['images/edits',{prompt:'Fixture edit',images:[{generation_id:'fixture-reference'}]}],
+    ['alpha/search',{commands:[{search_query:[{q:'Fixture search'}]}]}],
+  ]){
+    const bytes=Buffer.from(JSON.stringify(body));
+    const response=await f.call(bytes,{'x-codex-image-turn-id':'fixture-turn'},route);
+    assert.equal(response.status,200);
+    assert.equal(response.headers.get('x-codex-imagegen-request-id'),'fixture-image-request');
+    assert.deepEqual(await response.json(),{data:[{b64_json:'fixture'}]});
+    const request=f.seen.at(-1);
+    assert.equal(request.account,'b');assert.equal(request.url,'/v1/'+route);
+    assert.deepEqual(request.bytes,bytes);assert.equal(request.headers['x-codex-image-turn-id'],'fixture-turn');
+  }
+  assert.equal(f.r.usage.requests,0);
+  const invalid=await f.call({}, {}, 'private/fixture-secret?token=fixture-secret');
+  assert.equal(invalid.status,404);assert.equal(f.seen.length,3);
+  assert.deepEqual(logs,[{type:'model_route_rejected',route:'unknown',reason:'unknown_route'}]);
+});
+test('standalone quota rejection stays with the original account, even when auto-switch is enabled',async t=>{
+  const f=await fixture(t,(_req,res)=>{res.writeHead(429,{'Content-Type':'application/json'});res.end(JSON.stringify(quota));});
+  for(const route of ['images/generations','images/edits','alpha/search']){
+    const response=await f.call({prompt:'Fixture request'}, {}, route);
+    assert.equal(response.status,429);assert.deepEqual(await response.json(),quota);
+  }
+  assert.deepEqual(f.seen.map(x=>x.account),['a','a','a']);assert.equal(f.r.profileId,'a');
+});
 test('initial and post-tool quota retry exactly the same request bytes, without a continuation message',async t=>{
   for(const input of [[{role:'user',content:'Start project'}],[{role:'user',content:'Finish project'},{type:'function_call',call_id:'call_1',name:'write_file',arguments:'{}'},{type:'function_call_output',call_id:'call_1',output:'File written once'}]]){
     const f=await fixture(t,(req,res,entry)=>{if(entry.account==='a'){res.writeHead(429,{'Content-Type':'application/json'});res.end(JSON.stringify(quota));}else {res.writeHead(200,{'Content-Type':'text/event-stream'});res.end(completed);}});

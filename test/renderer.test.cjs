@@ -227,12 +227,16 @@ test('JetBrains distinguishes configured and connected states, translates and ne
   assert(!w.document.querySelector('#vscode-pill').classList.contains('connected'));
   w.document.querySelector('#language-toggle').click();assert.equal(w.document.querySelector('#jetbrains-live').textContent,'Connected');assert.equal(w.document.querySelector('#connect-jetbrains').textContent,'Set up JetBrains');
 });
-function dom(t,demo = true, editState = null) {
+function dom(t,demo = true, editState = null, subscribe = null) {
   const window = new JSDOM(html,{url:'http://localhost/'+(demo?'?demo=1':''),runScripts:'outside-only'}).window;
   const errors=[];window.addEventListener('error',event=>errors.push(event.message));
   window.HTMLDialogElement.prototype.showModal = function() {this.setAttribute('open','');};
   window.HTMLDialogElement.prototype.close = function() {this.removeAttribute('open');};
   window.eval(mock);
+  if(subscribe){
+    const onState=window.pad.onState;
+    window.pad.onState=callback=>{onState(callback);subscribe(callback);};
+  }
   if (editState) {
     const action = window.pad.action;
     window.pad.action = async (...args) => { const response = await action(...args); if (args[0] === 'state') editState(response.result); return response; };
@@ -261,6 +265,25 @@ test('desktop indicators distinguish waiting, pending and missing app states and
     assert.equal(d.querySelector('#desktop-state').textContent,expected);assert(d.querySelector('#open-desktop-connected').disabled);
     d.querySelector('#language-toggle').click();if(desktop.connected){assert.equal(d.querySelector('#desktop-state').textContent,'Waiting to switch accounts');assert(d.querySelector('#desktop-next').textContent.includes('Dự án · Pro'));}else if(!desktop.available)assert(d.querySelector('#desktop-next').textContent.includes('Install the official'));
   }
+});
+test('desktop disconnect shows the reason while a desktop process or native connection is still open',async t=>{
+  let state,publish;
+  const w=dom(t,true,s=>{state=s;s.desktop={available:true,configuration:'configured',running:true,connected:0};},callback=>{publish=callback;});await settle();
+  const d=w.document,button=d.querySelector('#disconnect-desktop'),hint=d.querySelector('#desktop-disconnect-blocked');
+  assert(button.disabled);assert(!hint.classList.contains('hidden'));
+  d.querySelector('#language-toggle').click();assert.match(hint.textContent,/Quit the connected desktop/);
+  state.desktop={...state.desktop,running:false,connected:1};publish(state);assert(button.disabled);
+  state.desktop={...state.desktop,connected:0};publish(state);
+  assert(!button.disabled);assert(hint.classList.contains('hidden'));
+});
+test('live updates keep account-card focus even if quota state changes the focused card',async t=>{
+  let state,publish;const w=dom(t,true,s=>{state=s;},callback=>{publish=callback;});await settle();const d=w.document;
+  d.querySelector('[data-service=codex]').click();
+  const card=d.querySelectorAll('.account-card')[1];card.focus();
+  state.gateway.activeTurns=1;publish(state);
+  assert.equal(d.activeElement,card);
+  state.profiles[1].refreshing=true;publish(state);
+  assert.equal(d.activeElement.dataset.id,card.dataset.id);assert(d.activeElement.querySelector('.card-sync'));
 });
 test('renderer shows a useful empty state and disables quota refresh with no accounts',async t => {
   const w = dom(t,false); await settle();
@@ -521,17 +544,21 @@ test('a whole-app busy flag from the service no longer disables account controls
 });
 test('the version panel follows each update stage, in both languages',async t=>{
   let update={status:'available',supported:true,current:'1.0.0',version:'1.1.0',notes:{vi:'Ghi chú <b>việt</b>',en:'English notes'},progress:0,error:null};
-  const w=dom(t,true,s=>{s.update=update;s.gateway={...s.gateway,activeTurns:2};});await settle();const d=w.document,calls=[],action=w.pad.action;
-  const refresh=async next=>{update={...update,...next};d.querySelector('#language-toggle').click();await settle();d.querySelector('#language-toggle').click();await settle();};
-  w.pad.action=async(command,args)=>{calls.push({command,args});if(command.startsWith('update')||command==='openRelease')return {ok:true,result:{}};const r=await action(command,args);const base=r.state||r.result;return command==='state'?{...r,state:{...base,update,gateway:{...base.gateway,activeTurns:2}}}:r;};
+  let snapshot,publish;
+  const w=dom(t,true,s=>{snapshot=s;s.update=update;s.gateway={...s.gateway,activeTurns:2};},callback=>{publish=callback;});await settle();const d=w.document,calls=[],action=w.pad.action;
+  const refresh=(next,activeTurns=snapshot.gateway.activeTurns)=>{update={...update,...next};snapshot={...snapshot,update,gateway:{...snapshot.gateway,activeTurns}};publish(snapshot);};
+  w.pad.action=async(command,args)=>{calls.push({command,args});if(command.startsWith('update')||command==='openRelease')return {ok:true,result:{}};const r=await action(command,args);return command==='state'?{...r,state:snapshot}:r;};
   assert.equal(d.querySelector('#update-pill').classList.contains('hidden'),false);assert(d.querySelector('#update-status').textContent.includes('Có bản mới 1.1.0'));assert.equal(d.querySelector('#update-notes-text').innerHTML.includes('<b>'),false);
   d.querySelector('#update-action').click();await settle();assert.equal(calls.at(-1).command,'updateDownload');
   d.querySelector('#language-toggle').click();assert(d.querySelector('#update-status').textContent.includes('Version 1.1.0 is available.'));assert.equal(d.querySelector('#update-action').textContent,'Download');assert.equal(d.querySelector('#update-notes-text').textContent,'English notes');
   d.querySelector('#language-toggle').click();await settle();
-  await refresh({status:'ready',progress:100});
-  d.querySelector('#update-action').click();assert.equal(d.querySelector('#modal').open,true);assert(d.querySelector('#modal-body').textContent.includes('2 lượt Codex đang chạy'));assert(d.querySelector('#modal-body').textContent.includes('Reload Window'));
-  d.querySelector('#modal-form').dispatchEvent(new w.Event('submit',{cancelable:true}));await settle();assert.deepEqual(calls.at(-1).args.force,true);assert.equal(calls.at(-1).command,'updateInstall');
-  await refresh({status:'available',supported:false});d.querySelector('#update-action').click();await settle();assert.equal(calls.at(-1).command,'openRelease');
+  refresh({status:'ready',progress:100});
+  assert.equal(d.querySelector('#update-action').disabled,true);assert.match(d.querySelector('#update-error').textContent,/Chờ các lượt Codex hoàn tất/);
+  d.querySelector('#update-action').click();assert.equal(d.querySelector('#modal').open,false);
+  refresh({},0);assert.equal(d.querySelector('#update-action').disabled,false);
+  d.querySelector('#update-action').click();assert.equal(d.querySelector('#modal').open,true);assert(d.querySelector('#modal-body').textContent.includes('Mở lại kết nối Codex'));
+  d.querySelector('#modal-form').dispatchEvent(new w.Event('submit',{cancelable:true}));await settle();assert.equal(calls.at(-1).args.force,undefined);assert.equal(calls.at(-1).command,'updateInstall');
+  refresh({status:'available',supported:false});d.querySelector('#update-action').click();await settle();assert.equal(calls.at(-1).command,'openRelease');
 });
 
 test('leaving the window mid-press never freezes rendering, and a press without a drag still selects after a queued update',async t=>{

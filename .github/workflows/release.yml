@@ -60,10 +60,14 @@ jobs:
       - run: npm run smoke:faults
       - run: npm run smoke:continuity
       - run: npm run smoke:desktop
+      - run: npm run smoke:switch
       - run: npm run smoke:ui
       - run: npm run dist
       - run: node scripts/run-electron.cjs scripts/electron-packaged-smoke.cjs
       - run: npm run smoke:executables
+      - name: Install Codex for standalone tool checks
+        run: npm install --global @openai/codex@0.174.0-alpha.17
+      - run: npm run smoke:tools
 
       - name: Create SHA-256 file
         shell: pwsh
