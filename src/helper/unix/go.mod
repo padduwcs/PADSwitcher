@@ -4,7 +4,7 @@ go 1.27.3
 
 require (
 	github.com/gorilla/websocket v1.5.3
-	github.com/zalando/go-keyring v0.2.8
+	github.com/zalando/go-keyring v0.2.9
 )
 
 require (
